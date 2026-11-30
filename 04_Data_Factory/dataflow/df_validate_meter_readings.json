@@ -1,0 +1,190 @@
+{
+    "name": "df_validate_meter_readings",
+    "properties": {
+        "description": "Replaces the Python validation script: orders readings by meter + timestamp + file row, flags duplicates, invalid/negative readings, unknown meters, resets, decreases and gaps, assumes times for date-only timestamps, calculates interval consumption in kWh.",
+        "type": "MappingDataFlow",
+        "typeProperties": {
+            "sources": [
+                {
+                    "dataset": {
+                        "referenceName": "ds_azsql_stg_readings",
+                        "type": "DatasetReference"
+                    },
+                    "name": "srcReadings"
+                },
+                {
+                    "dataset": {
+                        "referenceName": "ds_azsql_meters",
+                        "type": "DatasetReference"
+                    },
+                    "name": "srcMeters"
+                }
+            ],
+            "sinks": [
+                {
+                    "dataset": {
+                        "referenceName": "ds_azsql_validated",
+                        "type": "DatasetReference"
+                    },
+                    "name": "sinkValidated"
+                }
+            ],
+            "transformations": [
+                {
+                    "name": "filterThisFile"
+                },
+                {
+                    "name": "parseTypes"
+                },
+                {
+                    "name": "renameMeterKey"
+                },
+                {
+                    "name": "lookupMeter"
+                },
+                {
+                    "name": "rankDuplicates"
+                },
+                {
+                    "name": "classifyRows"
+                },
+                {
+                    "name": "splitByStatus"
+                },
+                {
+                    "name": "sequenceReadings"
+                },
+                {
+                    "name": "assumeTimes"
+                },
+                {
+                    "name": "previousReading"
+                },
+                {
+                    "name": "intervalCalc"
+                },
+                {
+                    "name": "intervalValues"
+                },
+                {
+                    "name": "intervalStatus"
+                },
+                {
+                    "name": "allRows"
+                },
+                {
+                    "name": "selectOutputColumns"
+                }
+            ],
+            "scriptLines": [
+                "parameters{",
+                "\tp_source_file as string ('meter_readings.csv'),",
+                "\tp_interval_minutes as integer (120)",
+                "}",
+                "source(output(",
+                "\t\tsource_row_id as integer,",
+                "\t\tsource_file as string,",
+                "\t\tfile_line_number as integer,",
+                "\t\tmeter_id as string,",
+                "\t\treading_timestamp_text as string,",
+                "\t\tcumulative_reading_text as string",
+                "\t),",
+                "\tallowSchemaDrift: true,",
+                "\tvalidateSchema: false,",
+                "\tisolationLevel: 'READ_UNCOMMITTED',",
+                "\tformat: 'table') ~> srcReadings",
+                "source(output(",
+                "\t\tmeter_id as string,",
+                "\t\tbuilding_id as string,",
+                "\t\tunit as string,",
+                "\t\tto_kwh_factor as decimal(18,6),",
+                "\t\tis_unknown_building as boolean",
+                "\t),",
+                "\tallowSchemaDrift: true,",
+                "\tvalidateSchema: false,",
+                "\tisolationLevel: 'READ_UNCOMMITTED',",
+                "\tformat: 'table') ~> srcMeters",
+                "srcReadings filter(source_file == $p_source_file) ~> filterThisFile",
+                "filterThisFile derive(meter_id = trim(meter_id),",
+                "\t\treading_timestamp_raw = trim(reading_timestamp_text),",
+                "\t\tcumulative_reading = toDecimal(trim(cumulative_reading_text), 18, 3),",
+                "\t\tis_time_assumed = length(trim(reading_timestamp_text)) <= 10,",
+                "\t\tts_parsed = iif(length(trim(reading_timestamp_text)) <= 10, toTimestamp(trim(reading_timestamp_text), 'yyyy-MM-dd'), toTimestamp(trim(reading_timestamp_text), 'yyyy-MM-dd HH:mm:ss'))) ~> parseTypes",
+                "srcMeters select(mapColumn(",
+                "\t\tm_meter_id = meter_id,",
+                "\t\tbuilding_id,",
+                "\t\tunit,",
+                "\t\tto_kwh_factor",
+                "\t),",
+                "\tskipDuplicateMapInputs: true,",
+                "\tskipDuplicateMapOutputs: true) ~> renameMeterKey",
+                "parseTypes, renameMeterKey lookup(meter_id == m_meter_id,",
+                "\tmultiple: false,",
+                "\tpickup: 'any',",
+                "\tbroadcast: 'auto')~> lookupMeter",
+                "lookupMeter window(over(meter_id,",
+                "\t\treading_timestamp_raw,",
+                "\t\tcumulative_reading),",
+                "\tasc(source_row_id, true),",
+                "\tdup_rank = rowNumber()) ~> rankDuplicates",
+                "rankDuplicates derive(reading_date = toDate(ts_parsed),",
+                "\t\texpected_interval_minutes = $p_interval_minutes,",
+                "\t\trecord_status = case(isNull(ts_parsed), 'INVALID_TIMESTAMP', isNull(cumulative_reading), 'INVALID_READING', cumulative_reading < 0, 'NEGATIVE_READING', isNull(m_meter_id), 'ORPHAN_METER', isNull(to_kwh_factor), 'UNKNOWN_UNIT', dup_rank > 1, 'DUPLICATE_EXACT', 'VALID')) ~> classifyRows",
+                "classifyRows split(record_status == 'VALID',",
+                "\tdisjoint: false) ~> splitByStatus@(validRows, rejectedRows)",
+                "splitByStatus@validRows window(over(meter_id,",
+                "\t\treading_date),",
+                "\tasc(ts_parsed, true),",
+                "\tasc(source_row_id, true),",
+                "\treading_seq = rowNumber()) ~> sequenceReadings",
+                "sequenceReadings derive(reading_ts = iif(is_time_assumed, ts_parsed + minutes((reading_seq - 1) * $p_interval_minutes), ts_parsed)) ~> assumeTimes",
+                "assumeTimes window(over(meter_id),",
+                "\tasc(reading_ts, true),",
+                "\tasc(source_row_id, true),",
+                "\tprev_cumulative_reading = lag(cumulative_reading, 1),",
+                "\tprev_reading_ts = lag(reading_ts, 1)) ~> previousReading",
+                "previousReading derive(minutes_since_prev = toInteger((reading_ts - prev_reading_ts) / 60000L),",
+                "\t\tinterval_consumption_raw = cumulative_reading - prev_cumulative_reading) ~> intervalCalc",
+                "intervalCalc derive(missing_readings_before = iif(isNull(minutes_since_prev) || minutes_since_prev <= $p_interval_minutes, 0, toInteger(round(toDouble(minutes_since_prev) / toDouble($p_interval_minutes))) - 1),",
+                "\t\tinterval_consumption_kwh = case(interval_consumption_raw >= 0, toDecimal(interval_consumption_raw * to_kwh_factor, 18, 6))) ~> intervalValues",
+                "intervalValues derive(interval_status = case(isNull(prev_cumulative_reading), 'FIRST_READING', interval_consumption_raw < 0 && cumulative_reading <= prev_cumulative_reading * 0.1, 'METER_RESET', interval_consumption_raw < 0, 'READING_DECREASE', minutes_since_prev == 0, 'TIMESTAMP_CONFLICT', missing_readings_before > 0, 'GAP', 'OK')) ~> intervalStatus",
+                "intervalStatus, splitByStatus@rejectedRows union(byName: true)~> allRows",
+                "allRows select(mapColumn(",
+                "\t\tsource_file,",
+                "\t\tsource_row_id,",
+                "\t\tfile_line_number,",
+                "\t\tmeter_id,",
+                "\t\tbuilding_id,",
+                "\t\tunit,",
+                "\t\treading_timestamp_raw,",
+                "\t\treading_date,",
+                "\t\tis_time_assumed,",
+                "\t\treading_seq,",
+                "\t\treading_ts,",
+                "\t\tcumulative_reading,",
+                "\t\tprev_reading_ts,",
+                "\t\tprev_cumulative_reading,",
+                "\t\tminutes_since_prev,",
+                "\t\tmissing_readings_before,",
+                "\t\tinterval_consumption_raw,",
+                "\t\tinterval_consumption_kwh,",
+                "\t\trecord_status,",
+                "\t\tinterval_status,",
+                "\t\texpected_interval_minutes",
+                "\t),",
+                "\tskipDuplicateMapInputs: true,",
+                "\tskipDuplicateMapOutputs: true) ~> selectOutputColumns",
+                "selectOutputColumns sink(allowSchemaDrift: true,",
+                "\tvalidateSchema: false,",
+                "\tdeletable:false,",
+                "\tinsertable:true,",
+                "\tupdateable:false,",
+                "\tupsertable:false,",
+                "\tformat: 'table',",
+                "\tskipDuplicateMapInputs: true,",
+                "\tskipDuplicateMapOutputs: true,",
+                "\terrorHandlingOption: 'stopOnFirstError') ~> sinkValidated"
+            ]
+        }
+    }
+}

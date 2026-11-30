@@ -1,0 +1,17 @@
+{
+    "name": "ds_azsql_meters",
+    "properties": {
+        "description": "Data flow source: meters with building, unit and kWh factor.",
+        "linkedServiceName": {
+            "referenceName": "ls_azsql_energy",
+            "type": "LinkedServiceReference"
+        },
+        "annotations": [],
+        "type": "AzureSqlTable",
+        "schema": [],
+        "typeProperties": {
+            "schema": "dw",
+            "table": "vw_meter"
+        }
+    }
+}

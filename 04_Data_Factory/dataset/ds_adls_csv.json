@@ -1,0 +1,45 @@
+{
+    "name": "ds_adls_csv",
+    "properties": {
+        "description": "Any CSV file in the storage account: container / folder / file are parameters.",
+        "linkedServiceName": {
+            "referenceName": "ls_adls_energy",
+            "type": "LinkedServiceReference"
+        },
+        "parameters": {
+            "p_container": {
+                "type": "string"
+            },
+            "p_folder": {
+                "type": "string"
+            },
+            "p_file": {
+                "type": "string"
+            }
+        },
+        "annotations": [],
+        "type": "DelimitedText",
+        "typeProperties": {
+            "location": {
+                "type": "AzureBlobFSLocation",
+                "fileName": {
+                    "value": "@dataset().p_file",
+                    "type": "Expression"
+                },
+                "folderPath": {
+                    "value": "@dataset().p_folder",
+                    "type": "Expression"
+                },
+                "fileSystem": {
+                    "value": "@dataset().p_container",
+                    "type": "Expression"
+                }
+            },
+            "columnDelimiter": ",",
+            "escapeChar": "\\",
+            "firstRowAsHeader": true,
+            "quoteChar": "\""
+        },
+        "schema": []
+    }
+}

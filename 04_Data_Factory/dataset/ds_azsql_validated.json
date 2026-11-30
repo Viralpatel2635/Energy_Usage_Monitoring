@@ -1,0 +1,17 @@
+{
+    "name": "ds_azsql_validated",
+    "properties": {
+        "description": "Data flow sink: every reading with its validation result.",
+        "linkedServiceName": {
+            "referenceName": "ls_azsql_energy",
+            "type": "LinkedServiceReference"
+        },
+        "annotations": [],
+        "type": "AzureSqlTable",
+        "schema": [],
+        "typeProperties": {
+            "schema": "dw",
+            "table": "meter_reading_validated"
+        }
+    }
+}

@@ -1,0 +1,15 @@
+{
+    "name": "ls_azsql_energy",
+    "properties": {
+        "annotations": [],
+        "type": "AzureSqlDatabase",
+        "typeProperties": {
+            "server": "sql-energy-project.database.windows.net",
+            "database": "sqldb-energy",
+            "encrypt": "mandatory",
+            "trustServerCertificate": false,
+            "authenticationType": "SQL",
+            "userName": "sql-energy-project"
+        }
+    }
+}

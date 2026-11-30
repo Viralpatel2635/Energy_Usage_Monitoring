@@ -1,0 +1,6 @@
+source_file,consumption_date,building_id,building_name,building_type,meters_installed,meters_reporting,intervals,excluded_intervals,gap_intervals,consumption_kwh,data_status
+"meter_readings.csv",2026-06-01 00:00:00.0000000,"BL01","Building 1","Warehouse",3,3,33,0,0,201.503,"OK"
+"meter_readings.csv",2026-06-01 00:00:00.0000000,"BL02","Building 2","Office",3,3,33,0,0,459.309,"OK"
+"meter_readings.csv",2026-06-01 00:00:00.0000000,"BL03","Building 3","Office",2,2,22,0,0,0.494,"OK"
+"meter_readings.csv",2026-06-01 00:00:00.0000000,"BL04","Building 4","Warehouse",2,2,22,0,0,234.286,"OK"
+"meter_readings.csv",2026-06-01 00:00:00.0000000,"BL05","Building 5","Office",0,0,0,0,0,,"NO METERS"

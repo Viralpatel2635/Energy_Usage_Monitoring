@@ -1,0 +1,579 @@
+{
+    "name": "pl_energy_load",
+    "properties": {
+        "description": "Loads one readings file end to end: dimensions + raw readings -> Azure SQL, validation in a mapping data flow, then exception report -> exceptions container and daily consumption -> processed container.",
+        "activities": [
+            {
+                "name": "Copy buildings",
+                "description": "buildings.csv -> dw.dim_building (full refresh)",
+                "type": "Copy",
+                "dependsOn": [],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "source": {
+                        "type": "DelimitedTextSource",
+                        "storeSettings": {
+                            "type": "AzureBlobFSReadSettings",
+                            "recursive": false,
+                            "enablePartitionDiscovery": false
+                        },
+                        "formatSettings": {
+                            "type": "DelimitedTextReadSettings"
+                        }
+                    },
+                    "sink": {
+                        "type": "AzureSqlSink",
+                        "writeBehavior": "insert",
+                        "sqlWriterUseTableLock": false,
+                        "preCopyScript": "TRUNCATE TABLE dw.dim_building"
+                    },
+                    "enableStaging": false,
+                    "translator": {
+                        "type": "TabularTranslator",
+                        "mappings": [
+                            {
+                                "source": {
+                                    "name": "building_id"
+                                },
+                                "sink": {
+                                    "name": "building_id"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "building_name"
+                                },
+                                "sink": {
+                                    "name": "building_name"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "building_type"
+                                },
+                                "sink": {
+                                    "name": "building_type"
+                                }
+                            }
+                        ]
+                    }
+                },
+                "inputs": [
+                    {
+                        "referenceName": "ds_adls_csv",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_container": "raw",
+                            "p_folder": {
+                                "value": "@pipeline().parameters.p_raw_folder",
+                                "type": "Expression"
+                            },
+                            "p_file": "buildings.csv"
+                        }
+                    }
+                ],
+                "outputs": [
+                    {
+                        "referenceName": "ds_azsql_table",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_schema": "dw",
+                            "p_table": "dim_building"
+                        }
+                    }
+                ]
+            },
+            {
+                "name": "Copy meters",
+                "description": "meters.csv -> dw.dim_meter (full refresh)",
+                "type": "Copy",
+                "dependsOn": [],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "source": {
+                        "type": "DelimitedTextSource",
+                        "storeSettings": {
+                            "type": "AzureBlobFSReadSettings",
+                            "recursive": false,
+                            "enablePartitionDiscovery": false
+                        },
+                        "formatSettings": {
+                            "type": "DelimitedTextReadSettings"
+                        }
+                    },
+                    "sink": {
+                        "type": "AzureSqlSink",
+                        "writeBehavior": "insert",
+                        "sqlWriterUseTableLock": false,
+                        "preCopyScript": "TRUNCATE TABLE dw.dim_meter"
+                    },
+                    "enableStaging": false,
+                    "translator": {
+                        "type": "TabularTranslator",
+                        "mappings": [
+                            {
+                                "source": {
+                                    "name": "meter_id"
+                                },
+                                "sink": {
+                                    "name": "meter_id"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "building_id"
+                                },
+                                "sink": {
+                                    "name": "building_id"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "unit"
+                                },
+                                "sink": {
+                                    "name": "unit"
+                                }
+                            }
+                        ]
+                    }
+                },
+                "inputs": [
+                    {
+                        "referenceName": "ds_adls_csv",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_container": "raw",
+                            "p_folder": {
+                                "value": "@pipeline().parameters.p_raw_folder",
+                                "type": "Expression"
+                            },
+                            "p_file": "meters.csv"
+                        }
+                    }
+                ],
+                "outputs": [
+                    {
+                        "referenceName": "ds_azsql_table",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_schema": "dw",
+                            "p_table": "dim_meter"
+                        }
+                    }
+                ]
+            },
+            {
+                "name": "Prepare load",
+                "description": "Deletes earlier results for this file so a re-run never duplicates data.",
+                "type": "SqlServerStoredProcedure",
+                "dependsOn": [],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "storedProcedureName": "[etl].[usp_prepare_load]",
+                    "storedProcedureParameters": {
+                        "source_file": {
+                            "value": {
+                                "value": "@pipeline().parameters.p_readings_file",
+                                "type": "Expression"
+                            },
+                            "type": "String"
+                        }
+                    }
+                },
+                "linkedServiceName": {
+                    "referenceName": "ls_azsql_energy",
+                    "type": "LinkedServiceReference"
+                }
+            },
+            {
+                "name": "Copy readings to staging",
+                "description": "Raw readings as text. parallelCopies = 1 keeps file order, which stg.source_row_id records.",
+                "type": "Copy",
+                "dependsOn": [
+                    {
+                        "activity": "Prepare load",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "source": {
+                        "type": "DelimitedTextSource",
+                        "storeSettings": {
+                            "type": "AzureBlobFSReadSettings",
+                            "recursive": false,
+                            "enablePartitionDiscovery": false
+                        },
+                        "formatSettings": {
+                            "type": "DelimitedTextReadSettings"
+                        },
+                        "additionalColumns": [
+                            {
+                                "name": "source_file",
+                                "value": {
+                                    "value": "@pipeline().parameters.p_readings_file",
+                                    "type": "Expression"
+                                }
+                            }
+                        ]
+                    },
+                    "sink": {
+                        "type": "AzureSqlSink",
+                        "writeBehavior": "insert",
+                        "sqlWriterUseTableLock": false
+                    },
+                    "enableStaging": false,
+                    "translator": {
+                        "type": "TabularTranslator",
+                        "mappings": [
+                            {
+                                "source": {
+                                    "name": "source_file"
+                                },
+                                "sink": {
+                                    "name": "source_file"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "meter_id"
+                                },
+                                "sink": {
+                                    "name": "meter_id"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "reading_timestamp"
+                                },
+                                "sink": {
+                                    "name": "reading_timestamp"
+                                }
+                            },
+                            {
+                                "source": {
+                                    "name": "cumulative_reading"
+                                },
+                                "sink": {
+                                    "name": "cumulative_reading"
+                                }
+                            }
+                        ]
+                    },
+                    "parallelCopies": 1
+                },
+                "inputs": [
+                    {
+                        "referenceName": "ds_adls_csv",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_container": "raw",
+                            "p_folder": {
+                                "value": "@pipeline().parameters.p_raw_folder",
+                                "type": "Expression"
+                            },
+                            "p_file": {
+                                "value": "@pipeline().parameters.p_readings_file",
+                                "type": "Expression"
+                            }
+                        }
+                    }
+                ],
+                "outputs": [
+                    {
+                        "referenceName": "ds_azsql_table",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_schema": "stg",
+                            "p_table": "meter_reading_raw"
+                        }
+                    }
+                ]
+            },
+            {
+                "name": "Validate readings",
+                "description": "Mapping data flow df_validate_meter_readings",
+                "type": "ExecuteDataFlow",
+                "dependsOn": [
+                    {
+                        "activity": "Copy buildings",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    },
+                    {
+                        "activity": "Copy meters",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    },
+                    {
+                        "activity": "Copy readings to staging",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.01:00:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "dataflow": {
+                        "referenceName": "df_validate_meter_readings",
+                        "type": "DataFlowReference",
+                        "parameters": {
+                            "p_source_file": {
+                                "value": "'@{pipeline().parameters.p_readings_file}'",
+                                "type": "Expression"
+                            },
+                            "p_interval_minutes": {
+                                "value": "@pipeline().parameters.p_interval_minutes",
+                                "type": "Expression"
+                            }
+                        }
+                    },
+                    "compute": {
+                        "coreCount": 8,
+                        "computeType": "General"
+                    },
+                    "traceLevel": "Fine"
+                }
+            },
+            {
+                "name": "Get load summary",
+                "description": "Shows rows valid / rejected and total kWh in the run output.",
+                "type": "Lookup",
+                "dependsOn": [
+                    {
+                        "activity": "Validate readings",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "source": {
+                        "type": "AzureSqlSource",
+                        "queryTimeout": "02:00:00",
+                        "partitionOption": "None",
+                        "sqlReaderQuery": {
+                            "value": "SELECT * FROM rpt.vw_load_summary WHERE source_file = '@{pipeline().parameters.p_readings_file}'",
+                            "type": "Expression"
+                        }
+                    },
+                    "dataset": {
+                        "referenceName": "ds_azsql_table",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_schema": "rpt",
+                            "p_table": "vw_load_summary"
+                        }
+                    },
+                    "firstRowOnly": true
+                }
+            },
+            {
+                "name": "Export exception report",
+                "description": "Exception report (resets, decreases, gaps, duplicates, ...) -> exceptions container",
+                "type": "Copy",
+                "dependsOn": [
+                    {
+                        "activity": "Validate readings",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "source": {
+                        "type": "AzureSqlSource",
+                        "sqlReaderQuery": {
+                            "value": "SELECT * FROM rpt.vw_exception_report WHERE source_file = '@{pipeline().parameters.p_readings_file}' ORDER BY CASE severity WHEN 'ERROR' THEN 1 WHEN 'WARNING' THEN 2 ELSE 3 END, exception_type, meter_id, file_line_number",
+                            "type": "Expression"
+                        },
+                        "queryTimeout": "02:00:00",
+                        "partitionOption": "None"
+                    },
+                    "sink": {
+                        "type": "DelimitedTextSink",
+                        "storeSettings": {
+                            "type": "AzureBlobFSWriteSettings"
+                        },
+                        "formatSettings": {
+                            "type": "DelimitedTextWriteSettings",
+                            "quoteAllText": true,
+                            "fileExtension": ".csv"
+                        }
+                    },
+                    "enableStaging": false
+                },
+                "inputs": [
+                    {
+                        "referenceName": "ds_azsql_table",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_schema": "rpt",
+                            "p_table": "vw_exception_report"
+                        }
+                    }
+                ],
+                "outputs": [
+                    {
+                        "referenceName": "ds_adls_csv",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_container": "exceptions",
+                            "p_folder": {
+                                "value": "@pipeline().parameters.p_raw_folder",
+                                "type": "Expression"
+                            },
+                            "p_file": {
+                                "value": "exception_report_@{replace(pipeline().parameters.p_readings_file, '.csv', '')}.csv",
+                                "type": "Expression"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "name": "Export daily consumption",
+                "description": "Daily kWh per building -> processed container",
+                "type": "Copy",
+                "dependsOn": [
+                    {
+                        "activity": "Validate readings",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "source": {
+                        "type": "AzureSqlSource",
+                        "sqlReaderQuery": {
+                            "value": "SELECT * FROM rpt.vw_daily_building_consumption WHERE source_file = '@{pipeline().parameters.p_readings_file}' ORDER BY consumption_date, building_id",
+                            "type": "Expression"
+                        },
+                        "queryTimeout": "02:00:00",
+                        "partitionOption": "None"
+                    },
+                    "sink": {
+                        "type": "DelimitedTextSink",
+                        "storeSettings": {
+                            "type": "AzureBlobFSWriteSettings"
+                        },
+                        "formatSettings": {
+                            "type": "DelimitedTextWriteSettings",
+                            "quoteAllText": true,
+                            "fileExtension": ".csv"
+                        }
+                    },
+                    "enableStaging": false
+                },
+                "inputs": [
+                    {
+                        "referenceName": "ds_azsql_table",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_schema": "rpt",
+                            "p_table": "vw_daily_building_consumption"
+                        }
+                    }
+                ],
+                "outputs": [
+                    {
+                        "referenceName": "ds_adls_csv",
+                        "type": "DatasetReference",
+                        "parameters": {
+                            "p_container": "processed",
+                            "p_folder": {
+                                "value": "@pipeline().parameters.p_raw_folder",
+                                "type": "Expression"
+                            },
+                            "p_file": {
+                                "value": "daily_building_consumption_@{replace(pipeline().parameters.p_readings_file, '.csv', '')}.csv",
+                                "type": "Expression"
+                            }
+                        }
+                    }
+                ]
+            }
+        ],
+        "concurrency": 1,
+        "parameters": {
+            "p_readings_file": {
+                "type": "string",
+                "defaultValue": "meter_readings.csv"
+            },
+            "p_interval_minutes": {
+                "type": "int",
+                "defaultValue": 120
+            },
+            "p_raw_folder": {
+                "type": "string",
+                "defaultValue": "energy"
+            }
+        },
+        "annotations": []
+    }
+}

@@ -1,0 +1,17 @@
+{
+    "name": "ds_azsql_stg_readings",
+    "properties": {
+        "description": "Data flow source: raw readings with CSV line numbers.",
+        "linkedServiceName": {
+            "referenceName": "ls_azsql_energy",
+            "type": "LinkedServiceReference"
+        },
+        "annotations": [],
+        "type": "AzureSqlTable",
+        "schema": [],
+        "typeProperties": {
+            "schema": "stg",
+            "table": "vw_meter_reading_raw"
+        }
+    }
+}

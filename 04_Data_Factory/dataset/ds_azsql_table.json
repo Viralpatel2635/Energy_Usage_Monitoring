@@ -1,0 +1,31 @@
+{
+    "name": "ds_azsql_table",
+    "properties": {
+        "description": "Any table or view in Azure SQL: schema and table are parameters.",
+        "linkedServiceName": {
+            "referenceName": "ls_azsql_energy",
+            "type": "LinkedServiceReference"
+        },
+        "parameters": {
+            "p_schema": {
+                "type": "string"
+            },
+            "p_table": {
+                "type": "string"
+            }
+        },
+        "annotations": [],
+        "type": "AzureSqlTable",
+        "schema": [],
+        "typeProperties": {
+            "schema": {
+                "value": "@dataset().p_schema",
+                "type": "Expression"
+            },
+            "table": {
+                "value": "@dataset().p_table",
+                "type": "Expression"
+            }
+        }
+    }
+}
